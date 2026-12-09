@@ -1,0 +1,100 @@
+# Ordpool GlobalBoost: Postgres + indexer/API + web (Caddy with automatic HTTPS).
+#
+#   cp .env.example .env      # then edit it
+#   docker compose up -d --build
+#
+# The GlobalBoost node normally runs outside this stack (on the host or another
+# server). To run one here too, set these in .env:
+#   BSTY_RPC_URL=http://globalboostd:8225
+#   BSTY_RPC_COOKIE_FILE=/bsty/.cookie
+#   BSTY_DATADIR=bstydata
+# and start with the "node" profile:
+#   docker compose --profile node up -d --build
+
+name: ordpool-globalboost
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ordpool}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-ordpool}
+    command: ["postgres", "-c", "shared_buffers=${PG_SHARED_BUFFERS:-512MB}", "-c", "work_mem=32MB", "-c", "max_wal_size=4GB", "-c", "synchronous_commit=off"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ordpool} -d ${POSTGRES_DB:-ordpool}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    image: ${API_IMAGE:-ghcr.io/globalboost/ordpool-globalboost-api:latest}
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-ordpool}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ordpool}
+      API_HOST: 0.0.0.0
+      API_PORT: "3000"
+    extra_hosts:
+      # Lets the container reach a globalboostd running on the Docker host as host.docker.internal.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Optional: mount the node's data directory read-only to use cookie authentication
+      # (set BSTY_RPC_COOKIE_FILE=/bsty/.cookie). Defaults to an empty folder.
+      - ${BSTY_DATADIR:-./deploy/empty}:/bsty:ro
+    expose:
+      - "3000"
+
+  web:
+    image: ${WEB_IMAGE:-ghcr.io/globalboost/ordpool-globalboost-web:latest}
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      API_UPSTREAM: api:3000
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+  # Optional full node (docker compose --profile node ...). The API reads its RPC cookie from the shared volume.
+  globalboostd:
+    profiles: ["node"]
+    build:
+      context: ./deploy/globalboostd
+      args:
+        GLOBALBOOST_REF: ${GLOBALBOOST_REF:-25.x}
+    restart: unless-stopped
+    command:
+      - -server=1
+      - -rpcbind=0.0.0.0
+      - -rpcallowip=0.0.0.0/0
+      - -rpcport=8225
+      - -printtoconsole=1
+      - -dbcache=1000
+    volumes:
+      - bstydata:/home/bsty/.globalboost
+    ports:
+      - "8226:8226"
+    expose:
+      - "8225"
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+  bstydata:

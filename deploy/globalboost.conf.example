@@ -1,0 +1,25 @@
+# globalboost.conf for the node that feeds Ordpool GlobalBoost.
+# Linux location: ~/.globalboost/globalboost.conf  (restart globalboostd after editing)
+
+server=1
+# The explorer reads every block, so the node must keep full blocks (no pruning).
+prune=0
+# Optional: lets the explorer look up confirmed transactions that it has not indexed yet.
+txindex=1
+
+# RPC access for the explorer. Generate an rpcauth line with share/rpcauth/rpcauth.py
+# from the GlobalBoost-Y source:  python3 share/rpcauth/rpcauth.py ordpool
+# and put the printed password into BSTY_RPC_PASSWORD in the explorer's .env.
+rpcauth=ordpool:REPLACE_WITH_SALT$REPLACE_WITH_HASH
+rpcport=8225
+
+# Listen for RPC on localhost and on the Docker bridge so containers can connect.
+rpcbind=127.0.0.1
+rpcbind=172.17.0.1
+rpcallowip=127.0.0.1
+rpcallowip=172.16.0.0/12
+
+# More RPC threads help during the first index build.
+rpcthreads=8
+rpcworkqueue=64
+dbcache=1000

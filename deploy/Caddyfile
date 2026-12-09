@@ -1,0 +1,40 @@
+# Ordpool GlobalBoost web server.
+#
+# SITE_ADDRESS decides how Caddy listens:
+#   ordpool.globalboost.ai   -> HTTPS with an automatic Let's Encrypt certificate (ports 80 and 443)
+#   :80                      -> plain HTTP (local testing, or behind another proxy that does TLS)
+# API_UPSTREAM is where the backend listens (the "api" service in docker compose).
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# API, inscription content, previews, recursive endpoints and the websocket go to the backend.
+	@backend path /api /api/* /content/* /preview/* /r/* /healthz
+	handle @backend {
+		reverse_proxy {$API_UPSTREAM:api:3000} {
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# Everything else is the single-page app.
+	handle {
+		root * /srv
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; frame-src 'self'; connect-src 'self' ws: wss:; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+		header X-Frame-Options SAMEORIGIN
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

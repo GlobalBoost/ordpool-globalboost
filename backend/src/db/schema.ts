@@ -1,0 +1,179 @@
+/**
+ * Database migrations. Each entry runs once, in order, inside a transaction.
+ * Append new migrations to the end; never edit one that has shipped.
+ */
+export const migrations: { version: number; name: string; sql: string }[] = [
+  {
+    version: 1,
+    name: 'initial schema',
+    sql: `
+CREATE TABLE meta (
+  key   text PRIMARY KEY,
+  value text NOT NULL
+);
+
+CREATE TABLE blocks (
+  height            integer PRIMARY KEY,
+  hash              text NOT NULL UNIQUE,
+  prev_hash         text,
+  time              bigint NOT NULL,
+  median_time       bigint NOT NULL,
+  version           integer NOT NULL,
+  bits              text NOT NULL,
+  nonce             bigint NOT NULL,
+  difficulty        double precision NOT NULL,
+  chainwork         text NOT NULL,
+  merkle_root       text NOT NULL,
+  size              integer NOT NULL,
+  stripped_size     integer NOT NULL,
+  weight            integer NOT NULL,
+  tx_count          integer NOT NULL,
+  subsidy           bigint NOT NULL,
+  fees              bigint NOT NULL,
+  reward            bigint NOT NULL,
+  total_out         bigint NOT NULL,
+  first_sat         bigint NOT NULL,
+  coinbase_hex      text NOT NULL,
+  coinbase_tag      text NOT NULL,
+  min_fee_rate      double precision,
+  median_fee_rate   double precision,
+  max_fee_rate      double precision,
+  inscription_count integer NOT NULL DEFAULT 0,
+  runestone_count   integer NOT NULL DEFAULT 0
+);
+CREATE INDEX blocks_time ON blocks (time);
+CREATE INDEX blocks_first_sat ON blocks (first_sat);
+
+CREATE TABLE txs (
+  txid         text PRIMARY KEY,
+  block_height integer NOT NULL,
+  block_index  integer NOT NULL,
+  version      integer NOT NULL,
+  locktime     bigint NOT NULL,
+  size         integer NOT NULL,
+  vsize        integer NOT NULL,
+  weight       integer NOT NULL,
+  fee          bigint NOT NULL,
+  input_count  integer NOT NULL,
+  output_count integer NOT NULL,
+  total_in     bigint NOT NULL,
+  total_out    bigint NOT NULL,
+  is_coinbase  boolean NOT NULL,
+  -- bit flags: 1 inscription, 2 runestone, 4 OP_RETURN, 8 segwit, 16 taproot spend, 32 RBF signaled
+  flags        integer NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX txs_position ON txs (block_height, block_index);
+
+CREATE TABLE outputs (
+  txid         text NOT NULL,
+  vout         integer NOT NULL,
+  block_height integer NOT NULL,
+  value        bigint NOT NULL,
+  script_type  text NOT NULL,
+  address      text,
+  script_hex   text NOT NULL,
+  spent_txid   text,
+  spent_vin    integer,
+  spent_height integer,
+  PRIMARY KEY (txid, vout)
+);
+CREATE INDEX outputs_address_unspent ON outputs (address, block_height DESC) WHERE spent_txid IS NULL AND address IS NOT NULL;
+CREATE INDEX outputs_spent_txid ON outputs (spent_txid) WHERE spent_txid IS NOT NULL;
+CREATE INDEX outputs_block_height ON outputs (block_height);
+CREATE INDEX outputs_spent_height ON outputs (spent_height) WHERE spent_height IS NOT NULL;
+
+CREATE TABLE addresses (
+  address      text PRIMARY KEY,
+  script_type  text NOT NULL,
+  received     bigint NOT NULL DEFAULT 0,
+  sent         bigint NOT NULL DEFAULT 0,
+  tx_count     integer NOT NULL DEFAULT 0,
+  first_height integer NOT NULL,
+  last_height  integer NOT NULL
+);
+CREATE INDEX addresses_balance ON addresses ((received - sent) DESC);
+
+CREATE TABLE address_txs (
+  address      text NOT NULL,
+  block_height integer NOT NULL,
+  block_index  integer NOT NULL,
+  txid         text NOT NULL,
+  received     bigint NOT NULL,
+  sent         bigint NOT NULL,
+  PRIMARY KEY (address, block_height, block_index)
+);
+CREATE INDEX address_txs_height ON address_txs (block_height);
+
+CREATE TABLE inscriptions (
+  id                text PRIMARY KEY,
+  number            integer NOT NULL UNIQUE,
+  genesis_txid      text NOT NULL,
+  genesis_height    integer NOT NULL,
+  genesis_index     integer NOT NULL,
+  genesis_time      bigint NOT NULL,
+  genesis_fee       bigint NOT NULL,
+  input_index       integer NOT NULL,
+  content_type      text,
+  content_encoding  text,
+  content_length    integer NOT NULL DEFAULT 0,
+  content_kind      text NOT NULL,
+  body              bytea,
+  body_truncated    boolean NOT NULL DEFAULT false,
+  metaprotocol      text,
+  metadata          bytea,
+  parents           text[] NOT NULL DEFAULT '{}',
+  delegate          text,
+  pointer           numeric,
+  rune              text,
+  flags             text[] NOT NULL DEFAULT '{}',
+  brc20             jsonb,
+  location_txid     text,
+  location_vout     integer,
+  location_offset   bigint,
+  location_height   integer NOT NULL,
+  address           text,
+  output_value      bigint,
+  lost              boolean NOT NULL DEFAULT false,
+  sat               bigint,
+  transfer_count    integer NOT NULL DEFAULT 0
+);
+CREATE INDEX inscriptions_location ON inscriptions (location_txid, location_vout);
+CREATE INDEX inscriptions_address ON inscriptions (address, number DESC);
+CREATE INDEX inscriptions_genesis ON inscriptions (genesis_height);
+CREATE INDEX inscriptions_genesis_txid ON inscriptions (genesis_txid);
+CREATE INDEX inscriptions_kind ON inscriptions (content_kind, number DESC);
+CREATE INDEX inscriptions_parents ON inscriptions USING gin (parents);
+CREATE INDEX inscriptions_brc20_tick ON inscriptions ((brc20->>'tick')) WHERE brc20 IS NOT NULL;
+CREATE INDEX inscriptions_sat ON inscriptions (sat) WHERE sat IS NOT NULL;
+
+CREATE TABLE inscription_transfers (
+  seq            bigserial PRIMARY KEY,
+  inscription_id text NOT NULL,
+  txid           text,
+  block_height   integer NOT NULL,
+  block_index    integer NOT NULL,
+  vout           integer,
+  "offset"       bigint,
+  address        text,
+  value          bigint,
+  lost           boolean NOT NULL DEFAULT false
+);
+CREATE INDEX inscription_transfers_id ON inscription_transfers (inscription_id, seq);
+CREATE INDEX inscription_transfers_height ON inscription_transfers (block_height);
+
+CREATE TABLE runestones (
+  txid         text PRIMARY KEY,
+  block_height integer NOT NULL,
+  block_index  integer NOT NULL,
+  cenotaph     boolean NOT NULL,
+  rune         text,
+  spaced_rune  text,
+  symbol       text,
+  is_etching   boolean NOT NULL,
+  data         jsonb NOT NULL
+);
+CREATE INDEX runestones_height ON runestones (block_height DESC, block_index DESC);
+CREATE INDEX runestones_rune ON runestones (rune) WHERE rune IS NOT NULL;
+`,
+  },
+];

@@ -1,0 +1,320 @@
+<p align="center">
+  <img src="frontend/public/logo-128.png" width="96" height="96" alt="GlobalBoost">
+</p>
+
+<h1 align="center">Ordpool GlobalBoost</h1>
+
+<p align="center">
+  The BSTY Ordinals explorer: blocks, transactions, every address type, the live mempool,
+  and every inscription on the GlobalBoost chain.<br>
+  <strong>https://ordpool.globalboost.ai</strong>
+</p>
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+Ordpool GlobalBoost is a self-hosted block explorer for GlobalBoost (BSTY), in the spirit of
+mempool.space and its Ordinals edition ordpool.space. It reads the chain from your own
+GlobalBoost Core node, indexes it into PostgreSQL, and serves a fast web interface and a
+public REST and WebSocket API.
+
+## Features
+
+**Explorer**
+- Blocks, transactions and addresses, with inputs, outputs, scripts (ASM), witness data and spend links.
+- All address types the GlobalBoost Core wallet makes: Legacy (P2PKH), P2SH-SegWit, SegWit (P2WPKH and P2WSH)
+  and Taproot (P2TR), plus bare public keys (P2PK) from early blocks.
+- Address pages with balance, received and sent totals, full history, UTXOs (with coinbase maturity) and unconfirmed activity.
+- Search by txid, block height or hash, address, inscription id, inscription number (`#123`), sat number, sat in decimal notation (`height.offset`) or rune name.
+
+**Live mempool**
+- Projected next blocks colored by fee rate, recommended fees, a fee-rate histogram and the latest unconfirmed transactions.
+- Pushed to the browser over a WebSocket, with automatic fallback to polling.
+
+**Ordinals**
+- Inscriptions are detected in every taproot script-path spend using ord's envelope format
+  (content type, pointer, parents, metadata, metaprotocol, content encoding, delegate, rune).
+- Their location is tracked through every transfer with ord's first-in-first-out rules,
+  including inscriptions paid away as fees (they land in the next coinbase).
+- Sat numbers and rarity follow GlobalBoost's own block subsidy (347 BSTY per block below height 17,291, then 50 BSTY halving every 240,000 blocks).
+- Inscriptions in the mempool are shown and previewed before they confirm.
+- Gallery with filters (images, SVG, HTML, text, JSON, audio, video, BRC-20), detail pages with owner, satpoint, sat, history, parents and children.
+- Safe content viewer: content is served with `nosniff` and a sandboxing Content Security Policy, HTML runs only in
+  `<iframe sandbox="allow-scripts">`, SVG only as an image, and text through a script-free preview page.
+- ord-compatible recursive endpoints (`/r/blockheight`, `/r/blockhash`, `/r/inscription/:id`, `/r/children/:id`, ...), so recursive inscriptions work.
+
+**Tokens (detection)**
+- BRC-20 style deploy, mint and transfer inscriptions are recognized and listed per ticker.
+- Runestones are decoded (etchings with name, spacers, symbol, divisibility, premine and terms; mints; edicts; cenotaphs).
+- Balances for these tokens are not computed. The UI says so.
+
+**Network stats**
+- Height, difficulty, hashrate, average block time, issued supply, next halving, Taproot and SegWit status.
+- Charts for hashrate, difficulty, transactions, inscriptions, block size and fees; a rich list.
+
+| | |
+|---|---|
+| ![Inscriptions](docs/screenshots/inscriptions.png) | ![Inscription](docs/screenshots/inscription.png) |
+| ![Transaction](docs/screenshots/transaction.png) | ![Address](docs/screenshots/address.png) |
+| ![Mempool](docs/screenshots/mempool.png) | ![Mobile](docs/screenshots/mobile.png) |
+
+## How it fits together
+
+```
+ globalboostd (your node)
+        │  JSON-RPC (cookie or user/password)
+        ▼
+ ┌──────────────────────────── backend (Node.js, TypeScript) ────────────────────────────┐
+ │  indexer: blocks → PostgreSQL (txs, outputs, balances, inscriptions, runestones)      │
+ │  mempool monitor: projected blocks, fees, unconfirmed activity                        │
+ │  API: /api/v1/* REST, /api/v1/ws WebSocket, /content, /preview, /r/* recursion        │
+ └───────────────────────────────────────────────────────────────────────────────────────┘
+        ▲
+        │  reverse proxy
+ web (Caddy): serves the React front end and gets HTTPS certificates automatically
+```
+
+| Folder | What it is |
+|---|---|
+| `backend/` | Indexer, API and content server (Fastify, PostgreSQL) |
+| `frontend/` | Web interface (React, Vite), dark navy and red GlobalBoost theme |
+| `deploy/` | Caddyfile, example `globalboost.conf`, optional node image |
+| `scripts/regtest/` | Tools that create test inscriptions on a regtest node and verify the index |
+| `.github/workflows/` | CI, container images, server deployment, optional GitHub Pages |
+
+## Requirements
+
+- A **GlobalBoost Core node** (25.x) that is fully synced, **not pruned**, and has RPC enabled.
+  `txindex=1` is optional but recommended. Inscriptions need **Taproot**; the explorer shows
+  whether Taproot is active on the stats page (`globalboost-cli getdeploymentinfo` tells you too).
+- A Linux server with **Docker** and the Docker Compose plugin. 2 or more CPU cores and 4 GB of RAM
+  are comfortable. Plan disk for the node plus the PostgreSQL index, which is several times the size of
+  the node's `blocks` folder.
+- For HTTPS: a DNS record for `ordpool.globalboost.ai` pointing at the server, and ports 80 and 443 open.
+
+## Deploy to ordpool.globalboost.ai
+
+### 1. Point the subdomain at your server
+
+At the DNS provider for `globalboost.ai`, add:
+
+| Type | Name | Value |
+|---|---|---|
+| A | `ordpool` | the server's IPv4 address |
+| AAAA | `ordpool` | the server's IPv6 address (only if it has one) |
+
+If the domain uses Cloudflare, set the record to **DNS only** (grey cloud) for the first start so Caddy can
+get its certificate. You can switch the proxy on afterwards with SSL mode **Full (strict)**.
+Check with `dig +short ordpool.globalboost.ai` before continuing.
+
+### 2. Prepare the node
+
+Add the settings from [`deploy/globalboost.conf.example`](deploy/globalboost.conf.example) to
+`~/.globalboost/globalboost.conf` on the machine that runs `globalboostd`:
+
+```ini
+server=1
+prune=0
+txindex=1
+rpcauth=ordpool:<salt>$<hash>
+rpcbind=127.0.0.1
+rpcbind=172.17.0.1
+rpcallowip=127.0.0.1
+rpcallowip=172.16.0.0/12
+rpcthreads=8
+```
+
+Create the `rpcauth` line with `python3 share/rpcauth/rpcauth.py ordpool` from the GlobalBoost-Y source
+and keep the password it prints. Restart the node. The `172.17.0.1` / `172.16.0.0/12` lines let the Docker
+containers on the same server reach RPC; never open the RPC port to the internet.
+
+No node yet? The compose file has an optional node service that builds GlobalBoost Core from source
+(see [Run a node in the same stack](#run-a-node-in-the-same-stack)).
+
+### 3. Configure and start the explorer
+
+```bash
+git clone https://github.com/GlobalBoost/ordpool-globalboost.git
+cd ordpool-globalboost
+cp .env.example .env
+nano .env     # set SITE_ADDRESS, BSTY_RPC_*, POSTGRES_PASSWORD
+docker compose up -d --build
+docker compose logs -f api
+```
+
+The minimum `.env` for a node on the same server:
+
+```ini
+SITE_ADDRESS=ordpool.globalboost.ai
+PUBLIC_URL=https://ordpool.globalboost.ai
+BSTY_RPC_URL=http://host.docker.internal:8225
+BSTY_RPC_USER=ordpool
+BSTY_RPC_PASSWORD=<the password rpcauth.py printed>
+POSTGRES_PASSWORD=<a long random password>
+```
+
+On the first start the indexer reads the whole chain. Progress appears in the logs
+(`indexed batch height=... node=...`) and as a banner on the site; pages fill in as it goes.
+When it catches up, new blocks are indexed within a second of the node accepting them.
+
+Open https://ordpool.globalboost.ai. Caddy gets and renews the certificate on its own.
+
+### Updating
+
+```bash
+git pull
+docker compose up -d --build     # or: docker compose pull && docker compose up -d
+```
+
+Database changes are applied automatically at start. To rebuild the index from scratch:
+`docker compose down`, `docker volume rm ordpool-globalboost_pgdata`, `docker compose up -d`.
+
+### Using the prebuilt images
+
+The CI workflow publishes `ghcr.io/<owner>/ordpool-globalboost-api` and `...-web` on every push to `main`
+and for `v*` tags. Make the packages public on GitHub (Packages → package settings → visibility), or run
+`docker login ghcr.io` on the server. Then `docker compose pull && docker compose up -d` skips the local build.
+Set `API_IMAGE` and `WEB_IMAGE` in `.env` if your GitHub owner is not `globalboost`.
+
+### Automatic deployment from GitHub
+
+`.github/workflows/deploy.yml` connects to the server over SSH after CI publishes new images, runs
+`git pull`, `docker compose pull` and `docker compose up -d`. Add these repository secrets
+(Settings → Secrets and variables → Actions):
+
+| Secret | Value |
+|---|---|
+| `DEPLOY_HOST` | server address |
+| `DEPLOY_USER` | SSH user that can run docker |
+| `DEPLOY_SSH_KEY` | private key for that user (add the public key to `~/.ssh/authorized_keys` on the server) |
+| `DEPLOY_PATH` | folder of the clone on the server (default `~/ordpool-globalboost`) |
+| `DEPLOY_PORT` | SSH port (default 22) |
+
+Without `DEPLOY_HOST` the workflow skips itself.
+
+### GitHub Pages (front end only)
+
+GitHub Pages can only host static files, so it cannot run the indexer or the API. If you want the
+interface on Pages anyway, run the backend on a server as above and use
+`.github/workflows/pages.yml`: set the repository variables `PAGES_API_BASE` (for example
+`https://ordpool.globalboost.ai`) and `PAGES_BASE_PATH` (`/` with a custom domain, or `/<repo>/`),
+choose **GitHub Actions** as the Pages source, and run the workflow. Keep `CORS_ORIGINS` on the server
+set to allow the Pages address. For `ordpool.globalboost.ai` itself, the Docker deployment above is the
+simpler and complete option.
+
+### Run a node in the same stack
+
+```ini
+# .env
+BSTY_RPC_URL=http://globalboostd:8225
+BSTY_RPC_COOKIE_FILE=/bsty/.cookie
+BSTY_DATADIR=bstydata
+```
+
+```bash
+docker compose --profile node up -d --build
+```
+
+This builds `globalboostd` from the GlobalBoost-Y repository (branch set by `GLOBALBOOST_REF`, default `25.x`),
+shares its data volume with the API read-only, and authenticates with the node's cookie file. The first
+build takes a while, and the node must sync before the explorer has anything to show.
+
+## Configuration
+
+All settings are environment variables (see [`.env.example`](.env.example) for every one with comments).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SITE_ADDRESS` | `:80` | Domain for automatic HTTPS, or `:80` for plain HTTP |
+| `BSTY_RPC_URL` | `http://127.0.0.1:8225` | Node RPC address (mainnet port 8225) |
+| `BSTY_RPC_USER` / `BSTY_RPC_PASSWORD` | | RPC credentials |
+| `BSTY_RPC_COOKIE_FILE` | | Use the node's `.cookie` file instead (re-read automatically when the node restarts) |
+| `DATABASE_URL` | set by compose | PostgreSQL connection string |
+| `ROLE` | `all` | `all`, or run `indexer` and `api` as separate containers |
+| `CORS_ORIGINS` | `*` | Origins allowed to call the API from browsers |
+| `API_RATE_LIMIT_PER_MINUTE` | `600` | Per-IP limit for `/api` (content is not limited) |
+| `INDEXER_BATCH_BLOCKS` / `INDEXER_BATCH_TXS` | `25` / `5000` | Catch-up batch size |
+| `INSCRIPTION_START_HEIGHT` | `0` | Skip envelope scanning below this height |
+| `MAX_CONTENT_BYTES` | `4000000` | Largest inscription body stored |
+| `SAT_TRACE_MAX_HOPS` | `25000` | Limit for computing a sat number on demand |
+| `MEMPOOL_POLL_MS` | `3000` | Mempool refresh interval |
+
+Front-end build variables (only needed when the UI is hosted apart from the API):
+`VITE_API_BASE`, `VITE_CONTENT_BASE`, `VITE_BASE_PATH`.
+
+## Local development
+
+You need Node.js 20 or newer, PostgreSQL 14 or newer, and a GlobalBoost node. A regtest node is the
+quickest way to get inscriptions to look at.
+
+```bash
+# 1. A regtest node
+mkdir -p ~/bsty-regtest
+cat > ~/bsty-regtest/globalboost.conf <<'EOF'
+regtest=1
+server=1
+txindex=1
+fallbackfee=0.0002
+[regtest]
+rpcuser=ordpool
+rpcpassword=testpass
+rpcport=18443
+EOF
+globalboostd -datadir=$HOME/bsty-regtest -daemon
+
+# 2. A database
+createdb ordpool
+
+# 3. Test data: coins on all four address types, inscriptions of many kinds,
+#    a transfer, an inscription lost to fees, a runestone, unconfirmed transactions
+cd scripts/regtest && npm install && RPC_URL=http://127.0.0.1:18443 npx tsx seed.ts && cd ../..
+
+# 4. Backend (indexer + API on port 3000)
+cd backend && npm install
+BSTY_RPC_URL=http://127.0.0.1:18443 BSTY_RPC_USER=ordpool BSTY_RPC_PASSWORD=testpass \
+DATABASE_URL=postgres://localhost/ordpool npm run dev
+
+# 5. Front end (http://localhost:5173, proxies the API to port 3000)
+cd frontend && npm install && npm run dev
+```
+
+Tests:
+
+```bash
+cd backend && npm test              # envelope, runestone, BRC-20, subsidy and script parsers
+python3 scripts/regtest/verify.py   # replays the chain with full sat ranges and checks every inscription
+```
+
+## Ordinals rules used
+
+The explorer follows ord where GlobalBoost allows it:
+
+- Envelopes are read from the tapscript of each input (`OP_FALSE OP_IF "ord" ... OP_ENDIF`); tags may be pushes or
+  `OP_1`..`OP_16`; a malformed script carries no envelopes. Inscription ids are `<txid>i<n>`, counted across all inputs.
+- A new inscription sits on the first sat of the input that reveals it, or at its `pointer` when that is inside the outputs.
+- Sats move first in, first out. Sats beyond the outputs are fees and go to the coinbase after the subsidy, in transaction order;
+  if the coinbase does not claim them, the inscription is shown as lost.
+- Inscriptions are numbered 0, 1, 2, ... in chain order. ord's "cursed" negative numbers are not used (as on Bitcoin since the
+  Jubilee); the reasons ord would have used are still recorded per inscription.
+- Sat numbers are not kept in a full sat-range index. They are computed when needed by tracing backwards through inputs to the
+  coinbase that created the sat, then cached.
+
+## Security notes
+
+- The API is read-only and never needs wallet access; give the node an RPC user that the explorer alone uses.
+- Inscription content is untrusted. It is served with `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: ... sandbox allow-scripts`, so HTML or SVG opened directly runs in an opaque origin. The interface
+  embeds HTML only in sandboxed iframes without same-origin access.
+- The site itself is served with a strict Content Security Policy and `frame-ancestors 'self'`.
+- `/api` is rate limited per IP; put the site behind Cloudflare if you expect heavy traffic.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+---
+
+<p align="center">
+  <a href="https://globalboo.st">globalboo.st</a> ·
+  <a href="https://globalboost.ai">globalboost.ai</a><br>
+  Ownership · Liberty · Privacy
+</p>

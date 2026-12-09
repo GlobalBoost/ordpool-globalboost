@@ -1,0 +1,43 @@
+name: Deploy
+
+# Updates the server after new images are published (or when started by hand).
+# Needs repository secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY and optionally
+# DEPLOY_PATH (default ~/ordpool-globalboost) and DEPLOY_PORT (default 22).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: deploy-production
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Check configuration
+        id: check
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          if [ -z "$HOST" ]; then
+            echo "DEPLOY_HOST is not set; skipping deployment."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Pull images and restart
+        if: steps.check.outputs.skip != 'true'
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DIR: ${{ secrets.DEPLOY_PATH }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh -i ~/.ssh/deploy_key -p "${PORT:-22}" -o StrictHostKeyChecking=accept-new "$USER@$HOST" \
+            "set -e; cd ${DIR:-~/ordpool-globalboost}; git pull --ff-only; docker compose pull api web; docker compose up -d; docker image prune -f"
